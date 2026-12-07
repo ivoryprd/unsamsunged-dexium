@@ -1,11 +1,15 @@
-bin/
-obj/
-*.user
-.vs/
-AppPackages/
-BundleArtifacts/
-*.msix
-*.msixbundle
-*.appx
-*.pfx
-TestResults/
+# Gradle / Android
+.gradle/
+build/
+local.properties
+*.apk
+*.aab
+.idea/
+*.iml
+captures/
+.cxx/
+# C++ client
+pc/build*/
+# misc
+*.log
+.DS_Store
