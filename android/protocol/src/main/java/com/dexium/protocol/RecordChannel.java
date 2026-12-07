@@ -2,11 +2,13 @@ package com.dexium.protocol;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
+import java.io.Closeable;
 import java.io.DataInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.Socket;
 import java.security.GeneralSecurityException;
 
 /**
@@ -18,10 +20,30 @@ public final class RecordChannel {
     private final OutputStream out;
     private final Object writeLock = new Object();
     private Aead sendAead, receiveAead;
+    private final Closeable closeable;
 
     public RecordChannel(InputStream in, OutputStream out) {
+        this(in, out, null);
+    }
+
+    /** A channel over a socket; {@link #close()} closes the socket, unblocking readers and writers. */
+    public RecordChannel(Socket socket) throws IOException {
+        this(socket.getInputStream(), socket.getOutputStream(), socket);
+    }
+
+    private RecordChannel(InputStream in, OutputStream out, Closeable closeable) {
         this.in = new DataInputStream(new BufferedInputStream(in, 64 * 1024));
         this.out = new BufferedOutputStream(out, 64 * 1024);
+        this.closeable = closeable;
+    }
+
+    /** Closes the underlying socket (no-op for stream-based channels). Safe from any thread. */
+    public void close() {
+        if (closeable == null) return;
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+        }
     }
 
     /** Enables encryption from the next record on. Null keys keep that direction in plaintext. */

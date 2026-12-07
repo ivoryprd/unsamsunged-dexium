@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dexium</string>
+    <string name="channel_session">DeX session</string>
+    <string name="notif_running">DeX is on %1$s</string>
+    <string name="notif_connecting">Connecting to %1$s</string>
+    <string name="stop">Stop</string>
+</resources>
