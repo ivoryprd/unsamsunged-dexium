@@ -1,0 +1,47 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  # Fast checks that run anywhere: core unit tests + compiling the app against the Windows SDK projections.
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Unit tests
+        run: dotnet test tests/Dexium.Core.Tests --configuration Release
+      - name: Compile the Windows app (no packaging)
+        run: dotnet build src/Dexium --configuration Release -p:EnableWindowsTargeting=true
+
+  # Builds the installable MSIX on Windows. The package is unsigned: see docs/BUILDING.md to sign it.
+  package:
+    runs-on: windows-latest
+    needs: test
+    strategy:
+      matrix:
+        platform: [x64, arm64]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build MSIX
+        run: >
+          msbuild src/Dexium/Dexium.csproj /restore
+          /p:Configuration=Release
+          /p:Platform=${{ matrix.platform }}
+          /p:RuntimeIdentifier=win-${{ matrix.platform }}
+          /p:GenerateAppxPackageOnBuild=true
+          /p:AppxPackageDir=${{ github.workspace }}\artifacts\
+          /p:UapAppxPackageBuildMode=SideloadOnly
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Dexium-${{ matrix.platform }}
+          path: artifacts/**
