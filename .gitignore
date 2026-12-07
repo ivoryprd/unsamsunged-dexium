@@ -13,3 +13,4 @@ pc/build*/
 # misc
 *.log
 .DS_Store
+Dexium-*.zip
