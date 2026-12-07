@@ -14,7 +14,7 @@ trap 'rm -rf "$WORK"; jobs -p | xargs -r kill 2>/dev/null || true' EXIT
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 PORT=27283
 
-[ -x "$FAKE" ] || (cd "$ROOT/android" && gradle -q :fakephone:installDist)
+[ -x "$FAKE" ] || (cd "$ROOT/android" && ./gradlew -q :fakephone:installDist)
 
 echo "== preparing media"
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=1920x1080:rate=60 -t 2 -c:v libx264 -preset ultrafast -tune zerolatency \
@@ -93,6 +93,36 @@ rc=$?
 set -e
 kill $PC 2>/dev/null; wait $PC 2>/dev/null || true
 grep -q "pair" "$WORK/fake.log" && check "unknown phone refused" 11 $rc || check "unknown phone refused (message)" 0 1
+
+echo "== 7. USB mode drives adb: device check, app lookup, reverse tunnel, engine start with a fresh token"
+cat >"$WORK/adb" <<FAKEADB
+#!/usr/bin/env bash
+# Stand-in for adb: answers what Dexium asks and "starts the engine" by running the fake phone.
+echo "\$@" >>"$WORK/adb.log"
+args=("\$@")
+[ "\${args[0]}" = "-s" ] && args=("\${args[@]:2}")
+case "\${args[0]}" in
+  devices) printf 'List of devices attached\nFAKE123\tdevice\n' ;;
+  reverse) exit 0 ;;
+  shell)
+    if [ "\${args[1]}" = "pm" ]; then echo "package:/data/app/com.dexium.app/base.apk"; exit 0; fi
+    port= token=
+    for ((i=0; i<\${#args[@]}; i++)); do
+      [ "\${args[i]}" = "--port" ] && port=\${args[i+1]}
+      [ "\${args[i]}" = "--token" ] && token=\${args[i+1]}
+    done
+    exec "$FAKE" --port "\$port" --mode token --token "\$token" --no-encrypt --video "$WORK/video.h264" --seconds 25
+    ;;
+esac
+FAKEADB
+chmod +x "$WORK/adb"
+run_pc --test-frames 60 --test-timeout 25 --usb --adb "$WORK/adb" --no-wireless
+set +e; wait $PC; rc=$?; set -e
+grep -E "usb:|self-test" "$WORK/pc.log" || true
+check "USB session through adb" 0 $rc
+grep -q "reverse tcp:$PORT tcp:$PORT" "$WORK/adb.log" && check "adb reverse tunnel set up" 0 0 || check "adb reverse tunnel set up" 0 1
+grep -q "CLASSPATH=/data/app/com.dexium.app/base.apk app_process / com.dexium.engine.Main --wired" "$WORK/adb.log" \
+  && check "engine started from the app's APK" 0 0 || check "engine started from the app's APK" 0 1
 
 echo
 echo "$pass passed, $fail failed"

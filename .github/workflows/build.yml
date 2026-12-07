@@ -1,0 +1,95 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Test and build the phone app
+        working-directory: android
+        run: ./gradlew --no-daemon :protocol:test :app:testDebugUnitTest :app:assembleRelease :fakephone:installDist
+      - name: Collect APK
+        run: cp android/app/build/outputs/apk/release/app-release.apk dexium.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dexium-android
+          path: dexium.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fakephone
+          path: android/fakephone/build/install/fakephone
+
+  pc-linux:
+    runs-on: ubuntu-24.04
+    needs: android
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libsdl2-dev libavcodec-dev libavutil-dev ffmpeg openjdk-17-jre-headless
+      - name: Build
+        run: |
+          cmake -S pc -B pc/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build pc/build
+      - name: Unit tests
+        run: ctest --test-dir pc/build --output-on-failure
+      - uses: actions/download-artifact@v4
+        with:
+          name: fakephone
+          path: android/fakephone/build/install/fakephone
+      - name: End-to-end tests against the fake phone
+        run: |
+          chmod +x android/fakephone/build/install/fakephone/bin/fakephone
+          pc/tests/e2e.sh pc/build/dexium
+
+  pc-windows:
+    runs-on: windows-2022
+    needs: android
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-SDL2 mingw-w64-ucrt-x86_64-ffmpeg unzip
+      - name: Build
+        run: |
+          cmake -S pc -B pc/build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build pc/build
+          ctest --test-dir pc/build --output-on-failure
+      - uses: actions/download-artifact@v4
+        with:
+          name: dexium-android
+          path: apk
+      - name: Package (client, DLLs, adb, phone app)
+        run: |
+          mkdir -p dist/Dexium
+          cp pc/build/dexium.exe dist/Dexium/
+          # Every MinGW DLL the client needs, found by following the import tables.
+          ldd pc/build/dexium.exe | awk '/\/ucrt64\// {print $3}' | sort -u | xargs -I{} cp {} dist/Dexium/
+          curl -sSLo platform-tools.zip https://dl.google.com/android/repository/platform-tools-latest-windows.zip
+          unzip -q platform-tools.zip
+          cp platform-tools/adb.exe platform-tools/AdbWinApi.dll platform-tools/AdbWinUsbApi.dll dist/Dexium/
+          cp platform-tools/NOTICE.txt dist/Dexium/adb-NOTICE.txt
+          cp apk/dexium.apk dist/Dexium/
+          cp README.md LICENSE dist/Dexium/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dexium-windows
+          path: dist/Dexium

@@ -1,135 +1,138 @@
 # Dexium
 
-**Samsung DeX on your Windows PC, with nothing to install on the phone.**
+**Samsung DeX on your PC again, over Wi-Fi or a USB cable.**
 
-Samsung retired *DeX for PC* in One UI 7. Dexium brings the experience back by making the PC
-look like hardware the phone already knows how to drive with its built-in DeX:
-
-| Mode | The phone sees… | Video & audio | Keyboard & mouse |
-|---|---|---|---|
-| **Wireless** | a Miracast display (like a smart TV) | Wireless DeX → Wi-Fi Direct → Windows Miracast receiver, hardware-decoded | PC acts as a **Bluetooth LE keyboard + mouse** for the phone |
-| **Wired** | an HDMI monitor | USB-C → HDMI adapter → USB HDMI capture card → PC | same Bluetooth keyboard + mouse |
-
-Everything on the phone side is stock Samsung: Wireless DeX, the HDMI DeX launcher, and the
-standard Android Bluetooth HID driver. No APK, no ADB, no developer options.
+Samsung dropped *DeX for PC* in One UI 7. Dexium brings it back. A small app on the phone runs
+the phone's own DeX desktop on a display made for your PC. A native PC client shows that display
+in a window, plays the phone's sound, and sends your keyboard, mouse and clipboard back.
 
 ```
- Galaxy phone (stock One UI)                         Windows PC (Dexium)
- ┌──────────────────────────┐   Wi-Fi Direct / Miracast   ┌───────────────────────────────┐
- │ Wireless DeX ────────────┼────────────────────────────▶│ MiracastReceiver → MediaPlayer│
- │  (H.264 video + audio)   │                             │   (real-time, HW decode)      │
- │                          │   USB-C→HDMI→capture card   │ MediaCapture → CaptureElement │
- │ HDMI DeX ────────────────┼────────────────────────────▶│ AudioGraph (lowest latency)   │
- │                          │                             │                               │
- │ Bluetooth HID host ◀─────┼──── BLE HID over GATT ──────┤ GattServiceProvider (HOGP)    │
- │  (keyboard + mouse)      │   keyboard/mouse reports    │ ◀── raw mouse + scan codes    │
- └──────────────────────────┘                             └───────────────────────────────┘
+ Galaxy phone                                         PC (Windows, Linux, macOS)
+ ┌──────────────────────────────┐   Wi-Fi or USB   ┌──────────────────────────────┐
+ │ Dexium engine (shell user)   │                  │ dexium                       │
+ │  DeX on a virtual display ───┼── H.265/H.264 ──▶│  hardware decode (D3D11VA,   │
+ │  MediaCodec, adaptive rate   │                  │  VideoToolbox, VAAPI)        │
+ │  phone sound (Opus) ─────────┼──── Opus ───────▶│  low-latency audio queue     │
+ │  UHID keyboard, mouse ◀──────┼── HID reports ───┤  keyboard grab, mouse        │
+ │  clipboard ◀─────────────────┼── both ways ────▶│  clipboard                   │
+ └──────────────────────────────┘ encrypted (Wi-Fi)└──────────────────────────────┘
 ```
+
+- **The phone's own DeX.** Dexium doesn't draw a desktop of its own. It gives One UI a trusted
+  external display and turns on desktop mode for it, so DeX starts there with its taskbar, windows and
+  apps. Your phone stays usable on its own screen, or turns its screen off (your choice).
+- **Wired and wireless.** Over USB, the PC starts DeX through adb: no Wi-Fi, nothing to set up
+  on the phone besides USB debugging. Over Wi-Fi, the app runs DeX through
+  [Shizuku](https://shizuku.rikka.app/), which can start with Wireless debugging, without a computer.
+- **Low latency.** Hardware encoding is tuned for real time: no B-frames, real-time priority,
+  frame repeat on static screens. Hardware decoding on the PC, and the newest frame always wins:
+  nothing queues up. When the network can't keep up, the phone lowers the bitrate within
+  milliseconds, and drops a backlog in favour of a fresh keyframe instead of falling behind.
+  The PC shows the round trip and the capture-to-screen latency in its title bar.
+- **A real keyboard.** Keys go to the phone as USB HID reports through a virtual keyboard
+  (`/dev/uhid`). The phone applies your keyboard layout, key repeat and DeX shortcuts: the Windows
+  key, Alt+Tab, Ctrl+Space. The PC client grabs those system keys while it has focus.
+- **Sound** is captured from the phone and played on the PC. The phone's speaker stays quiet.
+- **Secure pairing.** The PC shows a 6-digit code once. After that, sessions are authenticated
+  with a stored key, and wireless traffic is encrypted with ChaCha20-Poly1305 (X25519 key exchange).
 
 ## Requirements
 
-**PC**
-- Windows 10 version 2004 (build 19041) or later; Windows 11 recommended.
-- For **wireless**: a Wi-Fi adapter and driver that support Miracast receive. Check with
-  `netsh wlan show drivers` and look for `Wireless Display Supported: Yes`.
-  Then install the **Wireless Display** optional feature (Settings → System → Optional features → Add a feature).
-  Dexium links you there if it's missing.
-- For **keyboard and mouse**: a Bluetooth adapter that supports the LE *peripheral* role
-  (most Intel and Realtek Bluetooth 5.x adapters do). Dexium tells you if yours doesn't.
-- For **wired**: a USB 3 HDMI capture card (for example MS2130-based dongles or an Elgato Cam Link).
+**Phone:** a Galaxy phone or tablet with DeX, on One UI 8 (Android 16) or later. Older One UI
+versions may work; see [Limitations](#limitations).
 
-**Phone**
-- A Galaxy phone or tablet with Samsung DeX. Wireless DeX is in Quick settings → **DeX**
-  (on older One UI: Settings → Connected devices → Samsung DeX → DeX on TV or monitor).
-- For wired mode: a model with video output over USB-C (Galaxy S, Note, Z Fold and Tab S series),
-  plus a USB-C → HDMI adapter, ideally with power pass-through so the phone charges.
+**PC:** Windows 10/11 (64-bit), Linux or macOS. A GPU video decoder is used when there is one.
 
-## Using it
+## Getting started
 
-1. Start Dexium. The **Wireless DeX** card shows *Ready — waiting for your phone* and the name
-   the phone will see.
-2. **Once only, pair keyboard and mouse:** on the phone open Settings → Connections → Bluetooth,
-   scan, tap this PC's name and confirm pairing. It reconnects by itself after that.
-3. **Wireless:** on the phone, tap **DeX** in Quick settings and choose this PC.
-   **Wired:** plug the phone into the HDMI adapter and capture card, pick the card in the
-   **Wired DeX** card, and press *Start wired DeX*.
-4. DeX opens full-screen. **Click the picture** to control DeX with your PC's mouse and
-   keyboard. Press **Left Ctrl + Left Alt** to give them back to Windows.
+1. **Install the phone app** (`dexium.apk`, from the [CI artifacts](.github/workflows/build.yml) or
+   your own build). The Windows package already contains it and installs it over USB if needed.
+2. **Start Dexium on the PC.** It opens a window that waits for your phone and shows a pairing code.
 
-| Key | Action |
+### Over USB (wired)
+
+1. On the phone, turn on **Developer options → USB debugging**.
+2. Connect the phone, then start the PC client with `--usb`:
+   ```bash
+   dexium --usb
+   ```
+3. Allow USB debugging on the phone the first time. DeX starts on the PC.
+
+The Windows package contains adb. On Linux and macOS, install Android platform-tools.
+
+### Over Wi-Fi (wireless)
+
+1. Install and start [Shizuku](https://shizuku.rikka.app/download/) (Wireless debugging start, no
+   computer needed). Open Dexium and allow it to use Shizuku.
+2. Your PC appears under **PCs nearby**. Tap **Pair** and enter the code from the PC's window.
+3. Tap **Start DeX**. Next time, just tap **Start DeX**.
+
+The PC and phone must be on the same network. Allow Dexium through the PC's firewall
+(TCP 27183 and UDP 27184). A 5 GHz Wi-Fi network gives the best results.
+
+### Using DeX on the PC
+
+The mouse and keyboard work as soon as the window has focus. Resize the window or go full screen,
+and DeX follows at the new resolution.
+
+| Shortcut (hold **Right Ctrl**) | Action |
 |---|---|
-| Click on the DeX picture | Capture keyboard and mouse for DeX |
-| Left Ctrl + Left Alt | Release keyboard and mouse |
-| F11 (while not captured) | Toggle full screen |
-| Windows key / Right Ctrl / Right Alt / Caps Lock | DeX *Meta* (Search) key, configurable in Settings |
+| F | Full screen |
+| Q | Disconnect (quit when not connected) |
+| G | Keep system keys (Win, Alt+Tab) on the PC, or send them to DeX |
+| V | Paste the PC's clipboard into DeX |
+| M | Mute the phone's sound on the PC |
+| P | Turn the phone's own screen on or off |
+| K | Refresh the picture (new keyframe) |
+| R | Fit DeX to the window again |
 
-Media keys, volume keys and browser keys are forwarded as consumer-control keys. The phone
-uses its own keyboard layout, because Dexium sends physical scan codes, just like a real keyboard.
+Copying text on either side makes it available on the other.
 
-## Performance and latency
+## Options
 
-Dexium does what it can on the PC side:
-- **Video:** Windows decodes the Miracast stream in hardware. Dexium plays it with
-  `MediaPlayer.RealTimePlayback`, which drops the playback buffer a TV-style receiver keeps.
-  It also asks the phone for a resolution and bitrate that suit your display (Settings → DeX resolution / Wireless bitrate).
-- **Input:** raw mouse deltas are coalesced, so every Bluetooth notification carries all the
-  motion since the last one and no queue builds up. On Windows 11 22H2+ Dexium also asks for
-  the fastest Bluetooth connection interval.
-- **Wired:** Dexium picks a 1080p60 uncompressed (NV12/YUY2) format when the card offers one,
-  so there's no MJPEG decode. It turns on the latency-first capture optimization and routes the
-  card's audio through a lowest-latency `AudioGraph`.
+Phone app → **Settings**: DeX resolution (match the PC window, or fixed), frame rate (up to
+120 fps), codec (H.265, H.264, AV1), bitrate, sound, keyboard mode, phone screen off, and the DeX
+display strategy. USB sessions use these settings too.
 
-Tips: use a 5 GHz Wi-Fi network, or none at all (Wi-Fi Direct works without a network). Keep the
-phone near the PC, and update the Wi-Fi and graphics drivers. If wireless lag still bothers you,
-use wired mode.
+PC client: `dexium --help`. The main options are:
+
+```
+--usb                 also connect over USB through adb
+--size WxH            fixed DeX resolution instead of following the window
+--fps N, --bitrate MBPS, --codec h264|h265|av1
+--fullscreen, --vsync, --software-decoder, --no-audio, --audio-buffer MS
+--list-phones, --forget ID|NAME
+```
 
 ## Limitations
 
-- **Untested on real hardware.** This code compiles against the Windows SDK and its core logic
-  passes 56 unit tests. It has not yet been run end-to-end with a Galaxy phone, a Miracast-capable
-  PC, or a capture card. Expect to fix issues on first contact (see
-  [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
-- **There is no wired mode over plain USB.** DeX's native wired path is HDMI/DisplayPort, so wired
-  mode needs a capture card. DeX for PC's USB protocol was removed from the phone side in One UI 7.
-- **No mouse over Miracast.** The Windows Miracast receiver API forwards keyboard input but not
-  the mouse, so Dexium uses Bluetooth. Without a suitable Bluetooth adapter, you get keyboard via
-  Miracast only, plus whatever mouse you pair with the phone directly.
-- **Some keys stay with Windows:** Alt+Tab, Ctrl+Alt+Del, Win+L and similar system shortcuts
-  can't be captured by a store-style (UWP) app.
-- **Picture quality and frame rate in wireless mode are the phone's choice.** Dexium only sends
-  suggestions. DRM-protected video may show black, exactly as on a TV without HDCP.
-- **UWP app.** Windows lets only packaged UWP apps host the Miracast receiver and render its
-  video, which is why Dexium is one. It runs on .NET 9 with Native AOT.
+- **Untested on a real phone.** The PC client, the protocol and the pairing are tested end to end
+  against a simulated phone (`pc/tests/e2e.sh`). The phone engine is compiled and its logic is
+  unit-tested, but it hasn't run on a Galaxy device yet. Expect issues on first contact; see
+  [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).
+- **DeX on a virtual display depends on One UI.** One UI 8 runs its desktop on external displays
+  through Android's desktop mode, which Dexium turns on for the session. If your phone shows a
+  plain Android desktop instead of DeX, switch **Settings → DeX display** to *Simulated secondary
+  display*. On older One UI versions, DeX may only start on real HDMI displays.
+- **Wireless needs Shizuku**, because creating a trusted display and capturing system sound
+  require shell privileges, which only adb or Shizuku provide. Shizuku must be started again after
+  the phone reboots.
+- **Protected content** (Netflix and other DRM video) shows black, as with any screen capture.
+- **Sound capture** uses Android's remote submix. While a session runs, the phone's own speaker is quiet.
 
-## Building
+## How it works
 
-See [docs/BUILDING.md](docs/BUILDING.md). In short:
-
-```bash
-dotnet test tests/Dexium.Core.Tests          # any OS
-dotnet build src/Dexium                      # any OS: compiles against the Windows SDK projections
-```
-
-To produce an installable MSIX you need Windows with Visual Studio 2022 (17.12 or later) and the
-UWP workload. CI does this in [.github/workflows/build.yml](.github/workflows/build.yml).
-
-## Project layout
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains the design, [docs/PROTOCOL.md](docs/PROTOCOL.md) specifies the
+wire protocol, and [docs/BUILDING.md](docs/BUILDING.md) covers builds and tests.
 
 ```
-src/Dexium.Core/        Platform-independent logic, unit-tested on any OS
-  Hid/                  HID report descriptor, scan-code→HID mapping, keyboard/mouse state, input router
-  Video/                Capture-format choice, stream-setting suggestions, capture-card audio matching
-  Settings/             Settings model and connection-approval policy
-src/Dexium/             The Windows app (UWP on .NET 9, UI built in code)
-  Wireless/             Miracast receiver host (WirelessDexReceiver, WirelessSession)
-  Wired/                HDMI capture-card session (video + audio passthrough)
-  Input/                Bluetooth LE HID peripheral, keyboard/mouse capture
-  UI/                   Home screen, DeX session view, dialogs, AppController (orchestration)
-tests/Dexium.Core.Tests xUnit tests
-docs/                   Architecture, building, troubleshooting
+android/protocol    Wire protocol, handshake and crypto (pure Java, shared by the app and the tests)
+android/app         Phone app (Kotlin, Compose) and the engine (com.dexium.engine, Java)
+android/fakephone   A simulated phone for end-to-end tests of the PC client
+pc/                 PC client (C++17, SDL2, FFmpeg)
 ```
 
 ## License
 
 MIT. See [LICENSE](LICENSE). Samsung, Galaxy and DeX are trademarks of Samsung Electronics.
-Dexium is an independent project, not affiliated with or endorsed by Samsung or Microsoft.
+Dexium is an independent project, not affiliated with or endorsed by Samsung.

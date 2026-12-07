@@ -18,7 +18,7 @@ find_package(Threads REQUIRED)
 
 add_library(dexium_core STATIC
   src/crypto.cpp src/net.cpp src/record.cpp src/handshake.cpp src/config.cpp src/server.cpp
-  src/process.cpp src/log.cpp)
+  src/child_process.cpp src/log.cpp)
 target_include_directories(dexium_core PUBLIC src)
 target_link_libraries(dexium_core PUBLIC Threads::Threads)
 if(WIN32)

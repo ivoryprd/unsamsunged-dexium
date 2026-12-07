@@ -1,10 +1,11 @@
 #include "wired.h"
 
 #include <chrono>
+#include <cstdio>
 #include <sstream>
 
 #include "log.h"
-#include "process.h"
+#include "child_process.h"
 
 namespace dx {
 
@@ -20,6 +21,18 @@ WiredLauncher::~WiredLauncher() { stop(); }
 
 void WiredLauncher::start() {
     if (opts_.adb.empty()) opts_.adb = find_executable("adb", self_dir_);
+    if (opts_.install_apk.empty() && !self_dir_.empty()) {
+        // Release packages ship the phone app next to the client, so USB setup needs nothing else.
+#ifdef _WIN32
+        std::string bundled = self_dir_ + "\\dexium.apk";
+#else
+        std::string bundled = self_dir_ + "/dexium.apk";
+#endif
+        if (FILE* f = std::fopen(bundled.c_str(), "rb")) {
+            std::fclose(f);
+            opts_.install_apk = bundled;
+        }
+    }
     running_ = true;
     thread_ = std::thread([this] { loop(); });
 }
