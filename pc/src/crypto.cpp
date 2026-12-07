@@ -443,6 +443,7 @@ bool Aead::open(const uint8_t* data, size_t len, Bytes& out) {
 // ---------------------------------------------------------------- helpers
 
 void random_bytes(uint8_t* out, size_t len) {
+    if (len == 0) return;  // BCryptGenRandom rejects empty (null) buffers
 #ifdef _WIN32
     if (BCryptGenRandom(nullptr, out, ULONG(len), BCRYPT_USE_SYSTEM_PREFERRED_RNG) != 0)
         throw std::runtime_error("BCryptGenRandom failed");
